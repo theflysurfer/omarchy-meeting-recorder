@@ -42,6 +42,24 @@ transcript, without numbering or quotes.
 Reply with only a JSON array and nothing else, like:
 [{\"start\": \"00:00\", \"title\": \"Opening and agenda\"}]";
 
+/// What the Chapters header says when the agent failed: its name and the
+/// reason, so "out of credits" is not hidden behind a generic message.
+pub fn failure(agent: &str, message: &str) -> String {
+    let reason: String = message
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .chars()
+        .take(160)
+        .collect();
+    if reason.is_empty() {
+        format!("{agent} could not make chapters")
+    } else {
+        format!("{agent} could not make chapters: {reason}")
+    }
+}
+
 /// Asks `agent` for chapters of `lines`. Blocking: run it off the main thread.
 pub fn generate(agent: &Agent, lines: &[Line]) -> Result<Vec<Chapter>, String> {
     let text: String = lines
@@ -155,6 +173,18 @@ fn parse_clock(text: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failure_shows_the_reason() {
+        let pi = "402: {\"message\":\"This request requires more credits\"}\nmore";
+        assert_eq!(
+            failure("Pi", pi),
+            "Pi could not make chapters: 402: {\"message\":\"This request requires more credits\"}"
+        );
+        assert_eq!(failure("Pi", "  \n"), "Pi could not make chapters");
+        let long = failure("Pi", &"x".repeat(500));
+        assert_eq!(long.chars().count(), "Pi could not make chapters: ".len() + 160);
+    }
 
     #[test]
     fn parses_fenced_json_and_snaps_to_lines() {

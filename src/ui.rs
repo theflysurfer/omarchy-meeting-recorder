@@ -459,6 +459,8 @@ struct Recorder {
     animation_since: Cell<Option<std::time::Instant>>,
     paused_secs: Cell<i64>,
     pause_began: Cell<i64>,
+    /// Stops a recording left running once both tracks fall quiet.
+    silence: RefCell<crate::silence::SilenceWatch>,
     pause_button: gtk::Button,
     /// Shown while paused: throws the recording away, after asking.
     discard_button: gtk::Button,
@@ -1103,6 +1105,9 @@ impl Recorder {
             animation_since: Cell::new(None),
             paused_secs: Cell::new(0),
             pause_began: Cell::new(0),
+            silence: RefCell::new(crate::silence::SilenceWatch::new(
+                crate::silence::QUIET_LIMIT_SECS,
+            )),
             pause_button,
             discard_button,
             import_button,
@@ -1997,6 +2002,7 @@ impl Recorder {
         glib::timeout_add_local(Duration::from_millis(500), move || match weak.upgrade() {
             Some(r) => {
                 r.tick();
+                r.stop_when_silent();
                 glib::ControlFlow::Continue
             }
             None => glib::ControlFlow::Break,
@@ -2528,6 +2534,23 @@ impl Recorder {
         }
     }
 
+    /// Stops a recording both tracks have been quiet in for too long.
+    fn stop_when_silent(self: &Rc<Self>) {
+        if self.state.get() != State::Recording || self.paused.get() {
+            return;
+        }
+        // 25 peaks of 20 ms: everything heard since the last tick.
+        let peak = self.mic.recent_peak(25).max(self.system.recent_peak(25));
+        if self.silence.borrow_mut().heard(self.elapsed(), peak) {
+            let message = crate::silence::stop_message(crate::silence::QUIET_LIMIT_SECS);
+            eprintln!("{APP_NAME}: {message}");
+            let _ = std::process::Command::new("notify-send")
+                .args(["Meeting Recorder", &message])
+                .spawn();
+            self.stop();
+        }
+    }
+
     /// Switches between the full layout and the compact one with only the waves.
     fn set_compact(&self, compact: bool) {
         if compact == self.compact.get() || (compact && self.state.get() != State::Recording) {
@@ -2973,6 +2996,7 @@ impl Recorder {
         self.paused.set(false);
         self.paused_secs.set(0);
         self.pause_began.set(0);
+        self.silence.borrow_mut().reset(0);
         let staging = glib::user_cache_dir()
             .join(APP_NAME)
             .join(ipc::now().to_string());
@@ -3671,7 +3695,7 @@ impl Recorder {
                     eprintln!("{APP_NAME}: chapters: {message}");
                     this.update_chapters_header(!this.chapter_starts.borrow().is_empty());
                     this.chapters_group
-                        .set_description(Some(&format!("{} could not make chapters", agent.name)));
+                        .set_description(Some(&chapters::failure(&agent.name, &message)));
                 }
             }
             // With or without chapters, the meeting is now as complete as it
@@ -4445,6 +4469,7 @@ impl Recorder {
         self.paused.set(false);
         self.paused_secs.set(0);
         self.pause_began.set(0);
+        self.silence.borrow_mut().reset(0);
         self.freeze_meters(false);
         self.set_compact(false);
         self.timer.set_label("00:00");

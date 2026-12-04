@@ -18,6 +18,7 @@ mod nemotron;
 mod player;
 mod trim;
 mod settings;
+mod silence;
 mod notes;
 mod theme;
 mod transcribe;
