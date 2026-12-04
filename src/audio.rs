@@ -43,6 +43,8 @@ struct Inner {
     closed: bool,
     /// The running `parec`, so `close` can stop it.
     child: Option<u32>,
+    /// When the last peak came in: a stalled capture is silence, not its last peak.
+    last_level: Option<Instant>,
 }
 
 struct Recording {
@@ -69,6 +71,7 @@ impl Source {
             paused: false,
             closed: false,
             child: None,
+            last_level: None,
         }));
         let shared = inner.clone();
         thread::spawn(move || {
@@ -242,6 +245,9 @@ impl Source {
 
     fn own_peak(&self, n: usize) -> f32 {
         let inner = self.inner.lock().unwrap();
+        if !fresh(inner.last_level, Instant::now()) {
+            return 0.0;
+        }
         inner
             .levels
             .iter()
@@ -266,6 +272,14 @@ impl Source {
 }
 
 /// Stops the running `parec`, if there is one; the capture loop then moves on.
+/// Peaks older than this are left out: the capture stalled (a suspended
+/// output, say), and its last loud peak must not count as sound forever.
+const STALE_AFTER: Duration = Duration::from_secs(2);
+
+fn fresh(last: Option<Instant>, now: Instant) -> bool {
+    last.is_some_and(|at| now.saturating_duration_since(at) <= STALE_AFTER)
+}
+
 fn stop_child(inner: &mut Inner) {
     if let Some(pid) = inner.child.take() {
         // SAFETY: kill only sends a signal, to the parec this source started.
@@ -583,6 +597,7 @@ fn capture(device: &str, shared: &Mutex<Inner>) {
         let inner = &mut *guard;
         inner.levels.pop_front();
         inner.levels.push_back(peak);
+        inner.last_level = Some(now);
         if let Some(Recording { file, timeline }) = inner.recording.as_mut() {
             timeline.heard(now.saturating_duration_since(asked), chunks == 1);
             if inner.paused {
@@ -690,6 +705,15 @@ pub fn to_meter(peak: f32) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stalled_capture_counts_as_silence() {
+        let now = Instant::now();
+        assert!(fresh(Some(now), now));
+        assert!(fresh(Some(now), now + Duration::from_secs(1)));
+        assert!(!fresh(Some(now), now + Duration::from_secs(3)));
+        assert!(!fresh(None, now));
+    }
 
     const CHUNK_FRAMES: u64 = (CHUNK_BYTES / FRAME_BYTES) as u64;
 

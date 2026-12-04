@@ -2625,6 +2625,8 @@ impl Recorder {
             this.paused_secs
                 .set(this.paused_secs.get() + ipc::now() - this.pause_began.get());
             this.paused.set(false);
+            // Quiet before the pause does not count toward the automatic stop.
+            this.silence.borrow_mut().reset(this.elapsed());
             this.mic.set_paused(false);
             this.system.set_paused(false);
             this.webcam.audio_started();

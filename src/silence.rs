@@ -95,6 +95,17 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_on_resume_forgets_the_quiet_before_the_pause() {
+        let mut w = SilenceWatch::new(60);
+        w.reset(0);
+        assert!(!w.heard(59, 0.0)); // 59 s of quiet, then a pause
+        w.reset(59); // resumed: the recorded clock is still at 59
+        assert!(!w.heard(60, 0.0));
+        assert!(!w.heard(118, 0.0));
+        assert!(w.heard(119, 0.0));
+    }
+
+    #[test]
     fn message_says_how_long() {
         assert_eq!(
             stop_message(QUIET_LIMIT_SECS),
